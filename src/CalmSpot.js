@@ -88,10 +88,9 @@ export class CalmSpot extends L.Layer {
 		this._keepUp();
 		const view = this._see();
 		if (!view) { return this; }
-		const {ground, wish} = view;
-		const best = ground.best(wish);
-		const here = this._place && ground.look(wish, ...this._square(view), this._place.ink);
-		return this._stand(view, here && here.score + PATIENCE >= best.score ? here : best);
+		const best = view.ground.best(view.wish);
+		const here = this._place && this._here(view);
+		return here?.inside && here.score + PATIENCE >= best.score ? this._paint(view, here) : this._stand(view, best);
 	}
 
 	_build() {
@@ -165,7 +164,9 @@ export class CalmSpot extends L.Layer {
 	_stay() {
 		// The sheet for a map that cannot be read suits any ground.
 		const view = this._place?.known && this._see();
-		if (view) { this._stand(view, view.ground.look(view.wish, ...this._square(view), this._place.ink)); }
+		if (!view) { return; }
+		const here = this._here(view);
+		if (here.inside) { this._paint(view, here); } else { this._stand(view, here); }
 	}
 
 	/** The place of a name means nothing on another scale. */
@@ -180,10 +181,13 @@ export class CalmSpot extends L.Layer {
 		const map = this._map;
 		if (this._place && this.options.near) {
 			const drift = map.layerPointToContainerPoint(L.DomUtil.getPosition(this._frame));
-			this._place.x += drift.x;
-			this._place.y += drift.y;
-			this._box.style.transition = 'none';
-			this._box.style.transform = `translate(${this._place.x}px, ${this._place.y}px)`;
+			// Without a drift, the words may be on their way to a new place.
+			if (drift.x || drift.y) {
+				this._place.x += drift.x;
+				this._place.y += drift.y;
+				this._box.style.transition = 'none';
+				this._box.style.transform = `translate(${this._place.x}px, ${this._place.y}px)`;
+			}
 		}
 		L.DomUtil.setPosition(this._frame, map.containerPointToLayerPoint([0, 0]));
 	}
@@ -214,12 +218,13 @@ export class CalmSpot extends L.Layer {
 			y: position.includes('top') ? 0 : position.includes('bottom') ? size.y : size.y / 2
 		};
 		const square = [x / step, y / step];
-		return {ground, step, known: Boolean(photo), wish: {
+		const others = this._others();
+		return {ground, step, others, known: Boolean(photo), wish: {
 			cols: Math.ceil(box.offsetWidth / step),
 			rows: Math.ceil(box.offsetHeight / step),
 			edge,
 			inks: this._lights,
-			taken: this._taken(ground, step),
+			taken: squaresOf(others, ground, step),
 			near: square,
 			pull,
 			reach: reach / step,
@@ -243,44 +248,56 @@ export class CalmSpot extends L.Layer {
 		}
 	}
 
-	/** The squares of everything the words should not cover. */
-	_taken({cols, rows}, step) {
-		const taken = new Uint8Array(cols * rows);
-		const take = (x, y, width, height) => {
-			const left = Math.min(cols, Math.max(0, Math.floor(x / step)));
-			const right = Math.max(left, Math.min(cols, Math.ceil((x + width) / step)));
-			const bottom = Math.min(rows, Math.ceil((y + height) / step));
-			for (let row = Math.max(0, Math.floor(y / step)); row < bottom; row++) { taken.fill(1, row * cols + left, row * cols + right); }
-		};
+	/** Everything the words should not cover, as [x, y, width, height] in the view. */
+	_others() {
 		const container = this._map.getContainer();
 		const view = container.getBoundingClientRect();
 		const zoom = view.width / container.offsetWidth;
-		for (const element of this.options.avoid ? container.querySelectorAll(this.options.avoid) : []) {
-			const box = element.getBoundingClientRect();
-			take((box.left - view.left) / zoom, (box.top - view.top) / zoom, box.width / zoom, box.height / zoom);
-		}
+		const elements = this.options.avoid ? [...container.querySelectorAll(this.options.avoid)] : [];
+		const boxes = elements.map((element) => {
+			const {left, top, width, height} = element.getBoundingClientRect();
+			return [left - view.left, top - view.top, width, height].map(value => value / zoom);
+		});
 		// Others of its kind count where they are going, not where they are on the way.
 		this._map.eachLayer((layer) => {
 			if (layer === this || !(layer instanceof CalmSpot) || !layer._place) { return; }
-			take(layer._place.x, layer._place.y, layer._box.offsetWidth, layer._box.offsetHeight);
+			layer._keepUp();
+			boxes.push([layer._place.x, layer._place.y, layer._box.offsetWidth, layer._box.offsetHeight]);
 		});
-		return taken;
+		return boxes;
 	}
 
-	_square({step}) {
-		return [Math.round(this._place.x / step), Math.round(this._place.y / step)];
+	/** What the ground is like where the words are. They are no longer inside when the map has become smaller, or has moved on with a name. */
+	_here({ground, step, wish, others}) {
+		const {_place: {x, y, ink}, _box: {offsetWidth, offsetHeight}} = this;
+		const col = Math.round(x / step);
+		const row = Math.round(y / step);
+		const here = ground.look({...wish, taken: null}, col, row, ink);
+		// Measured in pixels. In squares, two names side by side would seem to touch as soon as the map moves them by half a square.
+		const shared = (from, size, left, width) => Math.max(0, Math.min(from + size, left + width) - Math.max(from, left));
+		const pixels = others.map(([left, top, width, height]) => shared(x, offsetWidth, left, width) * shared(y, offsetHeight, top, height));
+		const covers = pixels.reduce((sum, part) => sum + part, 0) / (offsetWidth * offsetHeight);
+		if (covers > 0.02) { here.score -= 1 + 4 * covers; }
+		return {...here, inside: here.col === col && here.row === row};
 	}
 
-	_stand({ground, step, known}, place) {
+	/** Sends the words to a place. */
+	_stand(view, place) {
+		const walks = this._place && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+		this._place = {x: place.col * view.step, y: place.row * view.step};
+		this._box.style.transition = walks ? 'transform .4s ease' : 'none';
+		this._box.style.transform = `translate(${this._place.x}px, ${this._place.y}px)`;
+		return this._paint(view, place);
+	}
+
+	/** Gives the words the ink and the sheet for the place where they are. */
+	_paint({ground, known}, place) {
 		const {inks, sheet} = this.options;
 		const strength = sheet ? ground.sheet(place, this._lights) / 255 : 0;
 		const shade = isLight(this._lights[place.ink]) ? 0 : 255;
-		const walks = this._place && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-		this._place = {x: place.col * step, y: place.row * step, ink: place.ink, known};
+		Object.assign(this._place, {ink: place.ink, known});
 		Object.assign(this._box.style, {
 			visibility: '',
-			transition: walks ? 'transform .4s ease' : 'none',
-			transform: `translate(${this._place.x}px, ${this._place.y}px)`,
 			color: inks[place.ink],
 			backgroundColor: `rgba(${shade}, ${shade}, ${shade}, ${strength})`
 		});
@@ -310,6 +327,18 @@ CalmSpot.mergeOptions({
 	className: '',
 	pane: 'calmSpotPane'
 });
+
+/** 1 for every square that one of the boxes touches. */
+function squaresOf(boxes, {cols, rows}, step) {
+	const taken = new Uint8Array(cols * rows);
+	for (const [x, y, width, height] of boxes) {
+		const left = Math.min(cols, Math.max(0, Math.floor(x / step)));
+		const right = Math.max(left, Math.min(cols, Math.ceil((x + width) / step)));
+		const bottom = Math.min(rows, Math.ceil((y + height) / step));
+		for (let row = Math.max(0, Math.floor(y / step)); row < bottom; row++) { taken.fill(1, row * cols + left, row * cols + right); }
+	}
+	return taken;
+}
 
 function readColor(color) {
 	const canvas = document.createElement('canvas');

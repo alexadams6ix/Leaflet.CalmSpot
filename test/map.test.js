@@ -189,6 +189,7 @@ function inBrowser(name) {
 			await page.evaluate(() => {
 				const near = window.map.containerPointToLatLng([400, 250]);
 				window.names = ['First name', 'Second name', 'Third name'].map(name => window.words(name, {near, reach: 200}));
+				new window.L.Marker(near).addTo(window.map);
 			});
 			await rest(page);
 			const boxes = () => Promise.all([0, 1, 2].map(i => page.locator('.leaflet-calm-spot').nth(i).boundingBox()));
@@ -196,13 +197,27 @@ function inBrowser(name) {
 			assert.ok(apart(before[0], before[1]) && apart(before[0], before[2]) && apart(before[1], before[2]), JSON.stringify(before));
 			for (const box of before) { assert.ok(Math.hypot(box.x + box.width / 2 - 400, box.y + box.height / 2 - 250) < 215); }
 
+			const follow = async (way) => {
+				const to = await page.evaluate(() => window.map.latLngToContainerPoint(window.names[0].options.near));
+				(await boxes()).forEach((box, i) => {
+					const [left, top] = [box.x - before[i].x - (to.x - 400), box.y - before[i].y - (to.y - 250)];
+					assert.ok(Math.abs(left) < 1.5 && Math.abs(top) < 1.5, `name ${i + 1} did not go with the map ${way}, but stands ${left}, ${top} from there`);
+				});
+			};
+			// Small steps first: names that stand side by side should not think that they run into each other.
+			for (const [x, y] of [[-7, -4], [9, 5], [-12, -3], [6, 8]]) {
+				await page.mouse.move(700, 450);
+				await page.mouse.down();
+				await page.mouse.move(700 + x, 450 + y, {steps: 3});
+				await page.waitForTimeout(200);
+				await page.mouse.up();
+				await rest(page);
+				await follow(`by ${x}, ${y}`);
+			}
 			await page.mouse.move(700, 450);
 			await page.mouse.down();
 			await page.mouse.move(600, 400, {steps: 5});
-			const map = await page.evaluate(() => window.map.latLngToContainerPoint(window.names[0].options.near));
-			(await boxes()).forEach((box, i) => {
-				assert.ok(Math.abs(box.x - before[i].x - (map.x - 400)) < 1.5 && Math.abs(box.y - before[i].y - (map.y - 250)) < 1.5, 'a name did not go with the map');
-			});
+			await follow('under the mouse');
 			await page.waitForTimeout(200);
 			await page.mouse.up();
 			await rest(page);
