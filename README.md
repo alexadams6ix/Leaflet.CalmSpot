@@ -120,8 +120,8 @@ In the first and third case, and with foreign SVG, the words get the strong shee
 
 ## Tests
 
-`npm test` runs the maths on random pictures and real maps in Chromium, Firefox and WebKit, each with Leaflet 1.9 and 2.0. The contrast of
-the words is measured in a photo of the screen, also in the middle of a drag.
+`npm test` runs the maths on random pictures, and real maps with Leaflet 1.9 and 2.0 in Chromium. `BROWSERS=firefox,webkit npm test` takes
+other browsers, and GitHub runs all three. The contrast of the words is measured in a photo of the screen, also in the middle of a drag.
 
 ## Who makes this
 
