@@ -309,7 +309,7 @@ function inBrowser(name) {
 			});
 			await rest(page);
 			const box = await boxOf(page);
-			assert.ok(box.x >= 0 && box.x + box.width <= 320, JSON.stringify(box));
+			assert.ok(box.x >= 11 && box.x + box.width <= 309, JSON.stringify(box));
 			await page.addStyleTag({content: '.mine { max-width: 150px; padding: 0 }'});
 			assert.ok((await boxOf(page)).width <= 150, 'the style of the page has no effect');
 			assert.equal(await page.locator('.mine').evaluate(element => getComputedStyle(element).paddingLeft), '0px');

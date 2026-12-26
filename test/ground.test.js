@@ -122,6 +122,18 @@ test('a sheet for a ground nobody has seen is good on black and on white', () =>
 	}
 });
 
+test('the edge stays free on every side, also where the last square is cut off', () => {
+	const ground = new Ground(paint(50, 40, () => [20, 60, 120]), 6);
+	for (const near of [[0, 0], [9, 7], [9, 0], [0, 7], [4, 3]]) {
+		const asked = wish({cols: 3, rows: 2, edge: 1, near});
+		for (const {col, row} of [ground.best(asked), ground.look(asked, ...near), ground.look(asked, -5, 40)]) {
+			assert.ok(col >= 1 && row >= 1 && (col + 3) * 6 <= 44 && (row + 2) * 6 <= 34, `${col}, ${row}`);
+		}
+	}
+	// No room for an edge, and none for the block.
+	for (const more of [{cols: 8, edge: 3}, {cols: 30, rows: 30}]) { assert.equal(ground.best(wish(more)).col, 0); }
+});
+
 test('words keep away from what stands there, stay within reach, and names keep to their ground', () => {
 	const sea = new Ground(paint(72, 54, () => [20, 60, 120]), 3);
 	const taken = new Uint8Array(sea.cols * sea.rows);

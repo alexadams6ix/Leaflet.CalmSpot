@@ -33,7 +33,7 @@ If something on the map cannot be read, the words stand on a sheet that is stron
 ### Install
 
 ```
-npm install github:alexadams6ix/Leaflet.CalmSpot#1.0.0
+npm install github:alexadams6ix/Leaflet.CalmSpot#1.0.1
 ```
 
 In a page without a bundler, use an import map:
@@ -43,7 +43,7 @@ In a page without a bundler, use an import map:
 {
     "imports": {
         "leaflet": "https://cdn.jsdelivr.net/npm/leaflet@2.0.0-beta.6/dist/leaflet.js",
-        "leaflet-calm-spot": "https://cdn.jsdelivr.net/gh/alexadams6ix/Leaflet.CalmSpot@1.0.0/src/CalmSpot.js"
+        "leaflet-calm-spot": "https://cdn.jsdelivr.net/gh/alexadams6ix/Leaflet.CalmSpot@1.0.1/src/CalmSpot.js"
     }
 }
 </script>
