@@ -96,246 +96,250 @@ async function contrastOnScreen(page) {
 	}, [photo, ink]);
 }
 
-let open, closed;
-before(async () => { [open, closed] = await Promise.all([serve(true), serve(false)]); });
+const [open, closed] = await Promise.all([serve(true), serve(false)]);
 after(() => { open.close(); closed.close(); });
 
-for (const name of (process.env.BROWSERS ?? 'chromium').split(',')) {
-	describe(name, () => {
-		let browser;
-		before(async () => { browser = await playwright[name].launch(); });
-		after(() => browser.close());
+for (const name of (process.env.BROWSERS ?? 'chromium').split(',')) { describe(name, () => inBrowser(name)); }
 
-		/** Every test gets a page of its own, and fails when the page reports an error. */
-		const on = (version, title, run) => test(`Leaflet ${version}: ${title}`, async () => {
-			const page = await browser.newPage({viewport: {width: 800, height: 500}});
-			const errors = [];
-			const messages = [];
-			page.on('pageerror', error => errors.push(error.message));
-			page.on('console', message => messages.push(message.text()));
-			await page.goto(`${open.address}/test/page.html?v=${version}`);
-			await page.waitForFunction(() => window.ready);
-			await run(page, messages);
-			await page.close();
-			assert.deepEqual(errors, []);
-		});
-		const start = (page, kind, options, mapOptions, from = open) =>
-			page.evaluate(([url, options, mapOptions]) => window.start(url, options, mapOptions), [`${from.address}/${kind}/{z}/{x}/{y}.png`, options, mapOptions]);
+function inBrowser(name) {
+	let browser;
+	before(async () => { browser = await playwright[name].launch(); });
+	after(() => browser.close());
 
-		for (const version of [1, 2]) {
-			on(version, 'a title finds the calm water, and stays readable while the map is dragged', async (page) => {
-				await start(page, 'chess');
-				await page.evaluate(() => { window.title = window.words('A title<br>of two lines', {position: 'center'}); });
-				await rest(page);
-				const calm = await last(page);
-				assert.equal(calm.ink, '#fff');
-				assert.equal(calm.sheet, 0);
-				assert.ok(calm.busy < 0.05 && calm.contrast > 10, JSON.stringify(calm));
-				assert.ok(await contrastOnScreen(page) > 10);
-
-				const before = await boxOf(page);
-				await page.mouse.move(700, 450);
-				await page.mouse.down();
-				for (let step = 1; step <= 6; step++) {
-					await page.mouse.move(700 - 45 * step, 450 - 20 * step, {steps: 4});
-					// Time for the new tiles, and for one look on a slow machine.
-					await page.waitForTimeout(700);
-					const contrast = await contrastOnScreen(page);
-					assert.ok(contrast >= 4.4, `${contrast} after ${step} steps`);
-					const now = await boxOf(page);
-					assert.ok(Math.abs(now.x - before.x) < 1.5 && Math.abs(now.y - before.y) < 1.5, 'the title moved with the map');
-				}
-				await page.waitForTimeout(200);
-				await page.mouse.up();
-				await rest(page);
-				assert.ok((await last(page)).busy < 0.05);
-				assert.ok(await contrastOnScreen(page) > 10);
-			});
-
-			on(version, 'where there is no calm place, a sheet helps', async (page) => {
-				await start(page, 'streets');
-				await page.evaluate(() => { window.title = window.words('Streets everywhere'); });
-				await rest(page);
-				const place = await last(page);
-				assert.ok(place.sheet > 0.3 && place.sheet < 1, JSON.stringify(place));
-				assert.ok(await contrastOnScreen(page) >= 4.5);
-				// The zoom keys stand in the same corner.
-				assert.ok(apart(await boxOf(page), await page.locator('.leaflet-control-zoom').boundingBox()));
-
-				await page.evaluate(() => { window.title.options.sheet = false; window.title.look(); });
-				assert.equal((await last(page)).sheet, 0);
-			});
-
-			on(version, 'words step aside for a popup, a marker and a control', async (page) => {
-				await start(page, 'chess');
-				await page.evaluate(() => { window.title = window.words('Make way', {position: 'center'}); });
-				await rest(page);
-				const middle = box => [box.x + box.width / 2, box.y + box.height];
-				await page.evaluate(([x, y]) => new window.L.Popup({autoPan: false}).setLatLng(window.map.containerPointToLatLng([x, y])).setContent('A popup<br>with two lines').openOn(window.map), middle(await boxOf(page)));
-				await rest(page);
-				assert.ok(apart(await boxOf(page), await page.locator('.leaflet-popup').boundingBox()), 'the popup is covered');
-				await page.evaluate(([x, y]) => new window.L.Marker(window.map.containerPointToLatLng([x, y])).addTo(window.map), middle(await boxOf(page)));
-				await rest(page);
-				assert.ok(apart(await boxOf(page), await page.locator('.leaflet-marker-icon').boundingBox()), 'the marker is covered');
-			});
-
-			on(version, 'names go with the map, keep out of each other\'s way and are gone when their place is', async (page) => {
-				await start(page, 'chess');
-				await page.evaluate(() => {
-					const near = window.map.containerPointToLatLng([400, 250]);
-					window.names = ['First name', 'Second name', 'Third name'].map(name => window.words(name, {near, reach: 200}));
-				});
-				await rest(page);
-				const boxes = async () => Promise.all([0, 1, 2].map(i => page.locator('.leaflet-calm-spot').nth(i).boundingBox()));
-				const before = await boxes();
-				assert.ok(apart(before[0], before[1]) && apart(before[0], before[2]) && apart(before[1], before[2]), JSON.stringify(before));
-				for (const box of before) { assert.ok(Math.hypot(box.x + box.width / 2 - 400, box.y + box.height / 2 - 250) < 215); }
-
-				await page.mouse.move(700, 450);
-				await page.mouse.down();
-				await page.mouse.move(600, 400, {steps: 5});
-				const map = await page.evaluate(() => window.map.latLngToContainerPoint(window.names[0].options.near));
-				(await boxes()).forEach((box, i) => {
-					assert.ok(Math.abs(box.x - before[i].x - (map.x - 400)) < 1.5 && Math.abs(box.y - before[i].y - (map.y - 250)) < 1.5, 'a name did not go with the map');
-				});
-				await page.waitForTimeout(200);
-				await page.mouse.up();
-				await rest(page);
-				await page.evaluate(() => window.map.setView([0, 60], 5, {animate: false}));
-				await rest(page);
-				assert.deepEqual(await page.evaluate(() => window.names.map(name => getComputedStyle(name.getElement()).visibility)), ['hidden', 'hidden', 'hidden']);
-				await page.evaluate(() => window.map.setView([0, 0], 6));
-				await rest(page);
-				assert.deepEqual(await page.evaluate(() => window.names.map(name => getComputedStyle(name.getElement()).visibility)), ['visible', 'visible', 'visible']);
-			});
-
-			on(version, 'a map that cannot be read gets a strong sheet and one warning', async (page, messages) => {
-				await start(page, 'chess', {crossOrigin: false}, {}, closed);
-				await page.evaluate(() => { window.title = window.words('Unseen'); });
-				await rest(page);
-				await page.evaluate(() => window.title.look().look());
-				const place = await last(page);
-				assert.equal(place.contrast, null);
-				assert.ok(place.sheet > 0.6);
-				assert.ok(await contrastOnScreen(page) >= 4.5);
-				assert.ok(apart(await boxOf(page), await page.locator('.leaflet-control-zoom').boundingBox()));
-				assert.equal(messages.filter(message => message.includes('crossOrigin')).length, 1);
-
-				await page.evaluate((url) => {
-					window.tiles.remove();
-					new window.L.TileLayer(url, {crossOrigin: true}).addTo(window.map);
-				}, `${open.address}/chess/{z}/{x}/{y}.png`);
-				await rest(page);
-				assert.ok((await last(page)).contrast > 10);
-			});
-
-			on(version, 'shapes, pictures, opacity and CSS filters count as ground', async (page) => {
-				await start(page, 'chess');
-				const everywhere = [[-80, -170], [80, 170]];
-				await page.evaluate((everywhere) => {
-					window.title = window.words('On top');
-					window.cover = new window.L.Rectangle(everywhere, {stroke: false, fillColor: '#fff', fillOpacity: 1}).addTo(window.map);
-				}, everywhere);
-				await rest(page);
-				assert.equal((await last(page)).ink, '#111');
-				assert.ok((await last(page)).contrast > 15 && await contrastOnScreen(page) > 15);
-
-				await page.evaluate((everywhere) => {
-					window.cover.remove();
-					window.cover = new window.L.Rectangle(everywhere, {stroke: false, fillColor: '#ffff80', fillOpacity: 1, renderer: new window.L.Canvas()}).addTo(window.map);
-				}, everywhere);
-				await rest(page);
-				assert.equal((await last(page)).ink, '#111');
-				assert.ok(await contrastOnScreen(page) > 15);
-
-				await page.evaluate(([everywhere, url]) => {
-					window.cover.remove();
-					window.tiles.setOpacity(0.05);
-					window.cover = new window.L.ImageOverlay(url, everywhere, {crossOrigin: true, opacity: 0.02}).addTo(window.map);
-				}, [everywhere, `${open.address}/streets/1/1/1.png`]);
-				await rest(page);
-				assert.equal((await last(page)).ink, '#111');
-				assert.ok(await contrastOnScreen(page) > 8);
-
-				await page.evaluate(() => {
-					window.cover.remove();
-					window.tiles.setOpacity(1);
-					window.map.getPane('tilePane').style.filter = 'invert(1)';
-					window.title.look();
-				});
-				await rest(page);
-				const place = await last(page);
-				assert.ok(place.ink === '#111' && (place.contrast > 10 || place.sheet > 0.6), JSON.stringify(place));
-				assert.ok(await contrastOnScreen(page) >= 4.5);
-			});
-
-			on(version, 'links in the words work, and the map can be dragged through them', async (page) => {
-				await start(page, 'chess');
-				await page.evaluate(() => {
-					window.clicks = 0;
-					window.map.on('click', () => window.clicks++);
-					window.words('Words with <a href="#there">a link</a> in them', {position: 'center'});
-				});
-				await rest(page);
-				await page.locator('.leaflet-calm-spot a').click();
-				assert.equal(new URL(page.url()).hash, '#there');
-				assert.equal(await page.evaluate(() => window.clicks), 0);
-				const {x, y, height} = await boxOf(page);
-				const center = () => page.evaluate(() => window.map.getCenter().lng);
-				const before = await center();
-				await page.mouse.move(x + 20, y + height / 2);
-				await page.mouse.down();
-				await page.mouse.move(x - 80, y, {steps: 5});
-				await page.waitForTimeout(150);
-				await page.mouse.up();
-				assert.ok(await center() > before);
-			});
-
-			on(version, 'new words, another size of the map, quiet people, and nothing left behind', async (page) => {
-				await page.emulateMedia({reducedMotion: 'reduce'});
-				await start(page, 'chess');
-				await page.evaluate(() => { window.title = window.words('Short', {position: 'bottomright', className: 'mine'}); });
-				await rest(page);
-				await page.evaluate(() => window.title.setContent('Now there are many more words than before, so many that they need several lines on a narrow map'));
-				assert.equal(await page.locator('.leaflet-calm-spot.mine').evaluate(element => element.style.transitionProperty), 'none');
-				await page.evaluate(() => {
-					window.map.getContainer().style.width = '320px';
-					window.map.invalidateSize();
-				});
-				await rest(page);
-				const box = await boxOf(page);
-				assert.ok(box.x >= 0 && box.x + box.width <= 320, JSON.stringify(box));
-				await page.addStyleTag({content: '.mine { max-width: 150px; padding: 0 }'});
-				assert.ok((await boxOf(page)).width <= 150, 'the style of the page has no effect');
-				assert.equal(await page.locator('.mine').evaluate(element => getComputedStyle(element).paddingLeft), '0px');
-				await page.evaluate(() => window.title.look());
-
-				const left = await page.evaluate(async () => {
-					window.title.remove();
-					const count = window.places.length;
-					window.map.panBy([50, 50], {animate: false});
-					await new Promise((resolve) => { setTimeout(resolve, 400); });
-					return [document.querySelectorAll('.leaflet-calm-spot').length, window.places.length - count];
-				});
-				assert.deepEqual(left, [0, 0]);
-				await page.evaluate(() => window.title.addTo(window.map));
-				await rest(page);
-				assert.ok(await contrastOnScreen(page) >= 4.5);
-				await page.evaluate(() => window.map.remove());
-			});
-
-			test(`Leaflet ${version}: the script build adds to L`, async () => {
-				const page = await browser.newPage();
-				await page.goto(`${open.address}/test/global.html?v=${version}`);
-				const found = await page.evaluate(() => {
-					const {L} = window;
-					const map = new (L.LeafletMap ?? L.Map)('map', {center: [0, 0], zoom: 3});
-					const title = (L.calmSpot ? L.calmSpot('Words') : new L.CalmSpot('Words')).addTo(map);
-					return [title instanceof L.Layer, title.getElement().textContent, typeof L.calmSpot];
-				});
-				assert.deepEqual(found, [true, 'Words', version === 1 ? 'function' : 'undefined']);
-				await page.close();
-			});
-		}
+	/** Every test gets a page of its own, and fails when the page reports an error. */
+	const on = (version, title, run) => test(`Leaflet ${version}: ${title}`, async () => {
+		const page = await browser.newPage({viewport: {width: 800, height: 500}});
+		const errors = [];
+		const messages = [];
+		page.on('pageerror', error => errors.push(error.message));
+		page.on('console', message => messages.push(message.text()));
+		await page.goto(`${open.address}/test/page.html?v=${version}`);
+		await page.waitForFunction(() => window.ready);
+		await run(page, messages);
+		await page.close();
+		assert.deepEqual(errors, []);
 	});
+	function start(page, kind, options, mapOptions, from = open) {
+		const url = `${from.address}/${kind}/{z}/{x}/{y}.png`;
+		return page.evaluate(([url, options, mapOptions]) => window.start(url, options, mapOptions), [url, options, mapOptions]);
+	}
+
+	withLeaflet(1);
+	withLeaflet(2);
+
+	function withLeaflet(version) {
+		on(version, 'a title finds the calm water, and stays readable while the map is dragged', async (page) => {
+			await start(page, 'chess');
+			await page.evaluate(() => { window.title = window.words('A title<br>of two lines', {position: 'center'}); });
+			await rest(page);
+			const calm = await last(page);
+			assert.equal(calm.ink, '#fff');
+			assert.equal(calm.sheet, 0);
+			assert.ok(calm.busy < 0.05 && calm.contrast > 10, JSON.stringify(calm));
+			assert.ok(await contrastOnScreen(page) > 10);
+
+			const before = await boxOf(page);
+			await page.mouse.move(700, 450);
+			await page.mouse.down();
+			for (let step = 1; step <= 6; step++) {
+				await page.mouse.move(700 - 45 * step, 450 - 20 * step, {steps: 4});
+				// Time for the new tiles, and for one look on a slow machine.
+				await page.waitForTimeout(700);
+				const contrast = await contrastOnScreen(page);
+				assert.ok(contrast >= 4.4, `${contrast} after ${step} steps`);
+				const now = await boxOf(page);
+				assert.ok(Math.abs(now.x - before.x) < 1.5 && Math.abs(now.y - before.y) < 1.5, 'the title moved with the map');
+			}
+			await page.waitForTimeout(200);
+			await page.mouse.up();
+			await rest(page);
+			assert.ok((await last(page)).busy < 0.05);
+			assert.ok(await contrastOnScreen(page) > 10);
+		});
+
+		on(version, 'where there is no calm place, a sheet helps', async (page) => {
+			await start(page, 'streets');
+			await page.evaluate(() => { window.title = window.words('Streets everywhere'); });
+			await rest(page);
+			const place = await last(page);
+			assert.ok(place.sheet > 0.3 && place.sheet < 1, JSON.stringify(place));
+			assert.ok(await contrastOnScreen(page) >= 4.5);
+			// The zoom keys stand in the same corner.
+			assert.ok(apart(await boxOf(page), await page.locator('.leaflet-control-zoom').boundingBox()));
+
+			await page.evaluate(() => { window.title.options.sheet = false; window.title.look(); });
+			assert.equal((await last(page)).sheet, 0);
+		});
+
+		on(version, 'words step aside for a popup, a marker and a control', async (page) => {
+			await start(page, 'chess');
+			await page.evaluate(() => { window.title = window.words('Make way', {position: 'center'}); });
+			await rest(page);
+			const middle = box => [box.x + box.width / 2, box.y + box.height];
+			await page.evaluate(([x, y]) => new window.L.Popup({autoPan: false}).setLatLng(window.map.containerPointToLatLng([x, y])).setContent('A popup<br>with two lines').openOn(window.map), middle(await boxOf(page)));
+			await rest(page);
+			assert.ok(apart(await boxOf(page), await page.locator('.leaflet-popup').boundingBox()), 'the popup is covered');
+			await page.evaluate(([x, y]) => new window.L.Marker(window.map.containerPointToLatLng([x, y])).addTo(window.map), middle(await boxOf(page)));
+			await rest(page);
+			assert.ok(apart(await boxOf(page), await page.locator('.leaflet-marker-icon').boundingBox()), 'the marker is covered');
+		});
+
+		on(version, 'names go with the map, keep out of each other\'s way and are gone when their place is', async (page) => {
+			await start(page, 'chess');
+			await page.evaluate(() => {
+				const near = window.map.containerPointToLatLng([400, 250]);
+				window.names = ['First name', 'Second name', 'Third name'].map(name => window.words(name, {near, reach: 200}));
+			});
+			await rest(page);
+			const boxes = () => Promise.all([0, 1, 2].map(i => page.locator('.leaflet-calm-spot').nth(i).boundingBox()));
+			const before = await boxes();
+			assert.ok(apart(before[0], before[1]) && apart(before[0], before[2]) && apart(before[1], before[2]), JSON.stringify(before));
+			for (const box of before) { assert.ok(Math.hypot(box.x + box.width / 2 - 400, box.y + box.height / 2 - 250) < 215); }
+
+			await page.mouse.move(700, 450);
+			await page.mouse.down();
+			await page.mouse.move(600, 400, {steps: 5});
+			const map = await page.evaluate(() => window.map.latLngToContainerPoint(window.names[0].options.near));
+			(await boxes()).forEach((box, i) => {
+				assert.ok(Math.abs(box.x - before[i].x - (map.x - 400)) < 1.5 && Math.abs(box.y - before[i].y - (map.y - 250)) < 1.5, 'a name did not go with the map');
+			});
+			await page.waitForTimeout(200);
+			await page.mouse.up();
+			await rest(page);
+			await page.evaluate(() => window.map.setView([0, 60], 5, {animate: false}));
+			await rest(page);
+			assert.deepEqual(await page.evaluate(() => window.names.map(name => getComputedStyle(name.getElement()).visibility)), ['hidden', 'hidden', 'hidden']);
+			await page.evaluate(() => window.map.setView([0, 0], 6));
+			await rest(page);
+			assert.deepEqual(await page.evaluate(() => window.names.map(name => getComputedStyle(name.getElement()).visibility)), ['visible', 'visible', 'visible']);
+		});
+
+		on(version, 'a map that cannot be read gets a strong sheet and one warning', async (page, messages) => {
+			await start(page, 'chess', {crossOrigin: false}, {}, closed);
+			await page.evaluate(() => { window.title = window.words('Unseen'); });
+			await rest(page);
+			await page.evaluate(() => window.title.look().look());
+			const place = await last(page);
+			assert.equal(place.contrast, null);
+			assert.ok(place.sheet > 0.6);
+			assert.ok(await contrastOnScreen(page) >= 4.5);
+			assert.ok(apart(await boxOf(page), await page.locator('.leaflet-control-zoom').boundingBox()));
+			assert.equal(messages.filter(message => message.includes('crossOrigin')).length, 1);
+
+			await page.evaluate((url) => {
+				window.tiles.remove();
+				new window.L.TileLayer(url, {crossOrigin: true}).addTo(window.map);
+			}, `${open.address}/chess/{z}/{x}/{y}.png`);
+			await rest(page);
+			assert.ok((await last(page)).contrast > 10);
+		});
+
+		on(version, 'shapes, pictures, opacity and CSS filters count as ground', async (page) => {
+			await start(page, 'chess');
+			const everywhere = [[-80, -170], [80, 170]];
+			await page.evaluate((everywhere) => {
+				window.title = window.words('On top');
+				window.cover = new window.L.Rectangle(everywhere, {stroke: false, fillColor: '#fff', fillOpacity: 1}).addTo(window.map);
+			}, everywhere);
+			await rest(page);
+			assert.equal((await last(page)).ink, '#111');
+			assert.ok((await last(page)).contrast > 15 && await contrastOnScreen(page) > 15);
+
+			await page.evaluate((everywhere) => {
+				window.cover.remove();
+				window.cover = new window.L.Rectangle(everywhere, {stroke: false, fillColor: '#ffff80', fillOpacity: 1, renderer: new window.L.Canvas()}).addTo(window.map);
+			}, everywhere);
+			await rest(page);
+			assert.equal((await last(page)).ink, '#111');
+			assert.ok(await contrastOnScreen(page) > 15);
+
+			await page.evaluate(([everywhere, url]) => {
+				window.cover.remove();
+				window.tiles.setOpacity(0.05);
+				window.cover = new window.L.ImageOverlay(url, everywhere, {crossOrigin: true, opacity: 0.02}).addTo(window.map);
+			}, [everywhere, `${open.address}/streets/1/1/1.png`]);
+			await rest(page);
+			assert.equal((await last(page)).ink, '#111');
+			assert.ok(await contrastOnScreen(page) > 8);
+
+			await page.evaluate(() => {
+				window.cover.remove();
+				window.tiles.setOpacity(1);
+				window.map.getPane('tilePane').style.filter = 'invert(1)';
+				window.title.look();
+			});
+			await rest(page);
+			const place = await last(page);
+			assert.ok(place.ink === '#111' && (place.contrast > 10 || place.sheet > 0.6), JSON.stringify(place));
+			assert.ok(await contrastOnScreen(page) >= 4.5);
+		});
+
+		on(version, 'links in the words work, and the map can be dragged through them', async (page) => {
+			await start(page, 'chess');
+			await page.evaluate(() => {
+				window.clicks = 0;
+				window.map.on('click', () => window.clicks++);
+				window.words('Words with <a href="#there">a link</a> in them', {position: 'center'});
+			});
+			await rest(page);
+			await page.locator('.leaflet-calm-spot a').click();
+			assert.equal(new URL(page.url()).hash, '#there');
+			assert.equal(await page.evaluate(() => window.clicks), 0);
+			const {x, y, height} = await boxOf(page);
+			const center = () => page.evaluate(() => window.map.getCenter().lng);
+			const before = await center();
+			await page.mouse.move(x + 20, y + height / 2);
+			await page.mouse.down();
+			await page.mouse.move(x - 80, y, {steps: 5});
+			await page.waitForTimeout(150);
+			await page.mouse.up();
+			assert.ok(await center() > before);
+		});
+
+		on(version, 'new words, another size of the map, quiet people, and nothing left behind', async (page) => {
+			await page.emulateMedia({reducedMotion: 'reduce'});
+			await start(page, 'chess');
+			await page.evaluate(() => { window.title = window.words('Short', {position: 'bottomright', className: 'mine'}); });
+			await rest(page);
+			await page.evaluate(() => window.title.setContent('Now there are many more words than before, so many that they need several lines on a narrow map'));
+			assert.equal(await page.locator('.leaflet-calm-spot.mine').evaluate(element => element.style.transitionProperty), 'none');
+			await page.evaluate(() => {
+				window.map.getContainer().style.width = '320px';
+				window.map.invalidateSize();
+			});
+			await rest(page);
+			const box = await boxOf(page);
+			assert.ok(box.x >= 0 && box.x + box.width <= 320, JSON.stringify(box));
+			await page.addStyleTag({content: '.mine { max-width: 150px; padding: 0 }'});
+			assert.ok((await boxOf(page)).width <= 150, 'the style of the page has no effect');
+			assert.equal(await page.locator('.mine').evaluate(element => getComputedStyle(element).paddingLeft), '0px');
+			await page.evaluate(() => window.title.look());
+
+			const left = await page.evaluate(async () => {
+				window.title.remove();
+				const count = window.places.length;
+				window.map.panBy([50, 50], {animate: false});
+				await new Promise((resolve) => { setTimeout(resolve, 400); });
+				return [document.querySelectorAll('.leaflet-calm-spot').length, window.places.length - count];
+			});
+			assert.deepEqual(left, [0, 0]);
+			await page.evaluate(() => window.title.addTo(window.map));
+			await rest(page);
+			assert.ok(await contrastOnScreen(page) >= 4.5);
+			await page.evaluate(() => window.map.remove());
+		});
+
+		test(`Leaflet ${version}: the script build adds to L`, async () => {
+			const page = await browser.newPage();
+			await page.goto(`${open.address}/test/global.html?v=${version}`);
+			const found = await page.evaluate(() => {
+				const {L} = window;
+				const map = new (L.LeafletMap ?? L.Map)('map', {center: [0, 0], zoom: 3});
+				const title = (L.calmSpot ? L.calmSpot('Words') : new L.CalmSpot('Words')).addTo(map);
+				return [title instanceof L.Layer, title.getElement().textContent, typeof L.calmSpot];
+			});
+			assert.deepEqual(found, [true, 'Words', version === 1 ? 'function' : 'undefined']);
+			await page.close();
+		});
+	}
 }

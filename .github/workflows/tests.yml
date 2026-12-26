@@ -20,11 +20,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      # One run tells everything that is wrong, not only the first thing.
       - run: npm run build
+        if: ${{ !cancelled() }}
       - run: node --test test/ground.test.js
+        if: ${{ !cancelled() }}
       - name: Types, with Leaflet 2.0
+        if: ${{ !cancelled() }}
         run: npm run test:types
       - name: Types, with Leaflet 1.9
+        if: ${{ !cancelled() }}
         run: |
           npm install --no-save leaflet@1.9.4 @types/leaflet@1
           npm run test:types

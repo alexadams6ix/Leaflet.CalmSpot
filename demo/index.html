@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Leaflet.CalmSpot: words on a map that find a calm place</title>
 <meta name="description" content="A plugin for Leaflet. Titles and names on a map look for a calm place by themselves and take the colour that can be read there.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23143a66'/><path d='M8 13h16M8 20h10' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
 <script>
 	const old = location.search.includes('leaflet=1.9');
 	const cdn = `https://cdn.jsdelivr.net/npm/leaflet@${old ? '1.9.4' : '2.0.0-beta.6'}/dist/`;
@@ -27,6 +28,7 @@
 	pre { margin: 24px 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; font: 13px/1.6 ui-monospace, monospace; }
 	footer { font-size: 13px; color: var(--quiet); }
 	footer a, header a { color: inherit; text-underline-offset: 3px; }
+	.leaflet-control-attribution a { text-decoration: underline; }
 	.leaflet-calm-spot { font: 600 21px/1.25 system-ui, sans-serif; }
 	.leaflet-calm-spot small { display: block; font: 400 13px/1.45 system-ui, sans-serif; }
 	.leaflet-calm-spot.name { font: italic 500 15px/1.2 Georgia, serif; letter-spacing: .04em; }

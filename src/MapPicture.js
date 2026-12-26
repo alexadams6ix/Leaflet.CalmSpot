@@ -17,6 +17,24 @@ export function unknownPicture(cols, rows) {
 	return {data, width, height};
 }
 
+let filters;
+
+/** Not every browser that knows the word can do it, so this one has to show that it turns white into black. */
+function paintsFilters() {
+	if (filters === undefined) {
+		const white = document.createElement('canvas');
+		white.width = white.height = 4;
+		white.getContext('2d').fillStyle = '#fff';
+		white.getContext('2d').fillRect(0, 0, 4, 4);
+		const brush = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+		brush.filter = 'invert(1)';
+		brush.drawImage(white, 0, 0);
+		const [red, , , solid] = brush.getImageData(1, 1, 1, 1).data;
+		filters = red < 10 && solid > 245;
+	}
+	return filters;
+}
+
 const number = (value, otherwise) => (Number.isNaN(parseFloat(value)) ? otherwise : parseFloat(value));
 
 export class MapPicture {
@@ -67,10 +85,10 @@ export class MapPicture {
 		if (style.display === 'none' || style.visibility === 'hidden') { return; }
 		// A tile that is still fading in counts as if it was there already.
 		if (!element.classList.contains('leaflet-tile')) { opacity *= number(style.opacity, 1); }
-		if (style.filter !== 'none') { filter = `${style.filter} ${filter}`; }
+		if (style.filter !== 'none') { filter = `${style.filter} ${filter}`.trim(); }
 
 		const brush = this._brush;
-		if (filter && !('filter' in brush)) { throw new Unreadable('a map with a CSS filter in this browser'); }
+		if (filter && !paintsFilters()) { throw new Unreadable('a map with a CSS filter in this browser'); }
 		brush.globalAlpha = opacity;
 		brush.filter = filter || 'none';
 		brush.globalCompositeOperation = /^(normal|plus-lighter)$/.test(style.mixBlendMode) ? 'source-over' : style.mixBlendMode;
