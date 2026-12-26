@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Test page of Leaflet.CalmSpot</title>
+<script>
+	const old = location.search.includes('v=1');
+	document.write(`<link rel="stylesheet" href="/node_modules/${old ? 'leaflet-v1' : 'leaflet'}/dist/leaflet.css">
+		<script type="importmap">{"imports": {"leaflet": "/node_modules/${old ? 'leaflet-v1/dist/leaflet-src.esm.js' : 'leaflet/dist/leaflet.js'}"}}<\/script>`);
+</script>
+<style>
+	body { margin: 0; }
+	#map { width: 800px; height: 500px; }
+	.leaflet-calm-spot { font: 600 20px/1.2 sans-serif; }
+</style>
+<div id="map"></div>
+<script type="module">
+	import * as L from 'leaflet';
+	import {CalmSpot} from '../src/CalmSpot.js';
+
+	const Map = L.LeafletMap ?? L.Map;
+	window.start = (tiles, options = {}, mapOptions = {}) => {
+		window.places = [];
+		window.map = new Map('map', {center: [0, 0], zoom: 5, ...mapOptions});
+		window.tiles = new L.TileLayer(tiles, {maxZoom: 12, crossOrigin: true, ...options}).addTo(window.map);
+	};
+	window.words = (content, options) => new CalmSpot(content, options).on('place', ({point, ink, sheet, contrast, busy}) => {
+		window.places.push({x: point.x, y: point.y, ink, sheet, contrast, busy});
+	}).addTo(window.map);
+	Object.assign(window, {L, CalmSpot, ready: true});
+</script>
+</html>

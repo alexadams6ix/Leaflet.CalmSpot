@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Test page of the script build</title>
+<script>
+	const old = location.search.includes('v=1');
+	document.write(`<link rel="stylesheet" href="/node_modules/${old ? 'leaflet-v1' : 'leaflet'}/dist/leaflet.css">
+		<script src="/node_modules/${old ? 'leaflet-v1/dist/leaflet.js' : 'leaflet/dist/leaflet-global.js'}"><\/script>
+		<script src="/dist/leaflet-calm-spot-global.js"><\/script>`);
+</script>
+<div id="map" style="width: 600px; height: 400px"></div>
+</html>

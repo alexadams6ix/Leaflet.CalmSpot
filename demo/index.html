@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaflet.CalmSpot: words on a map that find a calm place</title>
+<meta name="description" content="A plugin for Leaflet. Titles and names on a map look for a calm place by themselves and take the colour that can be read there.">
+<script>
+	const old = location.search.includes('leaflet=1.9');
+	const cdn = `https://cdn.jsdelivr.net/npm/leaflet@${old ? '1.9.4' : '2.0.0-beta.6'}/dist/`;
+	document.write(`<link rel="stylesheet" href="${cdn}leaflet.css"><script type="importmap">{"imports": {"leaflet": "${cdn}${old ? 'leaflet-src.esm.js' : 'leaflet.js'}"}}<\/script>`);
+</script>
+<style>
+	:root { color-scheme: light dark; --page: #faf9f7; --text: #1d1c1a; --quiet: #5f5c57; --line: #dedad3; --chosen: #1d1c1a; --on-chosen: #fff; }
+	@media (prefers-color-scheme: dark) { :root { --page: #131316; --text: #f1efec; --quiet: #a9a6a1; --line: #34343a; --chosen: #f1efec; --on-chosen: #131316; } }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.6 system-ui, sans-serif; }
+	main { max-width: 1120px; margin: 0 auto; padding: 40px 20px 64px; }
+	h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.25; letter-spacing: -.01em; }
+	p { margin: 0; color: var(--quiet); }
+	#map { height: min(62vh, 620px); min-height: 360px; margin: 24px 0 16px; border-radius: 12px; }
+	.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+	button { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; background: none; color: inherit; font: inherit; cursor: pointer; }
+	button[aria-pressed=true] { background: var(--chosen); border-color: var(--chosen); color: var(--on-chosen); }
+	button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+	#facts { margin-left: auto; font-size: 13px; }
+	pre { margin: 24px 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; font: 13px/1.6 ui-monospace, monospace; }
+	footer { font-size: 13px; color: var(--quiet); }
+	footer a, header a { color: inherit; text-underline-offset: 3px; }
+	.leaflet-calm-spot { font: 600 21px/1.25 system-ui, sans-serif; }
+	.leaflet-calm-spot small { display: block; font: 400 13px/1.45 system-ui, sans-serif; }
+	.leaflet-calm-spot.name { font: italic 500 15px/1.2 Georgia, serif; letter-spacing: .04em; }
+	@media (max-width: 640px) { main { padding-top: 24px; } #facts { margin-left: 0; width: 100%; } .leaflet-calm-spot { font-size: 18px; } }
+</style>
+</head>
+<body>
+<main>
+	<header>
+		<h1>Leaflet.CalmSpot</h1>
+		<p>Words on a map that find a calm place by themselves. Drag the map and see. <a href="https://github.com/alexadams6ix/Leaflet.CalmSpot">Code and guide</a></p>
+	</header>
+	<div id="map"></div>
+	<div class="row">
+		<button data-show="seas" aria-pressed="true">Seas</button>
+		<button data-show="night" aria-pressed="false">Night</button>
+		<button data-show="streets" aria-pressed="false">Streets</button>
+		<button data-show="picture" aria-pressed="false">A picture</button>
+		<button id="popup">Put a popup in the way</button>
+		<p id="facts"></p>
+	</div>
+	<pre id="code" tabindex="0" aria-label="The code of this example"></pre>
+	<footer>
+		Made by the <a href="https://imagera.ai/">imagera.ai Team</a>. This page runs <span id="version"></span>, <a id="other"></a>.
+	</footer>
+</main>
+<script type="module">
+	import * as L from 'leaflet';
+	import {CalmSpot} from '../src/CalmSpot.js';
+
+	const nasa = (layer, ending) => () => new L.TileLayer(
+		`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layer}/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.${ending}`,
+		{maxZoom: 8, crossOrigin: true, attribution: 'Imagery: <a href="https://www.earthdata.nasa.gov/gibs">NASA GIBS</a>'}
+	);
+	const examples = {
+		seas: {
+			ground: nasa('BlueMarble_ShadedRelief_Bathymetry', 'jpeg'),
+			view: [[39.5, 17], 5],
+			title: ['The Mediterranean<small>Names keep to their water</small>', {position: 'bottomleft'}],
+			names: {'Tyrrhenian Sea': [40, 12], 'Ionian Sea': [37.8, 18.6], 'Adriatic Sea': [42.8, 15.6], 'Aegean Sea': [38.6, 25], 'Black Sea': [43.2, 34], 'Balearic Sea': [40, 3], 'Red Sea': [24, 36.5]}
+		},
+		night: {
+			ground: nasa('VIIRS_CityLights_2012', 'jpg'),
+			view: [[41, 12], 5],
+			title: ['Europe at night<small>City lights, seen from space</small>', {position: 'center'}],
+			names: {}
+		},
+		streets: {
+			ground: () => new L.TileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+				maxZoom: 19, crossOrigin: true, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+			}),
+			view: [[59.328, 18.075], 12],
+			title: ['Stockholm<small>A city on 14 islands</small>', {position: 'topleft'}],
+			names: {}
+		},
+		picture: {
+			ground: () => new L.ImageOverlay('rain.jpg', [[0, 0], [720, 1280]], {attribution: 'Picture made with <a href="https://imagera.ai/">Imagera</a>'}),
+			view: [[360, 640], 0],
+			map: {crs: L.SimpleCRS ?? L.CRS.Simple, minZoom: -2, maxZoom: 2, zoomSnap: 0},
+			title: ['Rain at midnight<small>A picture is a map too</small>', {position: 'right'}],
+			names: {}
+		}
+	};
+
+	const Map = L.LeafletMap ?? L.Map;
+	const facts = document.querySelector('#facts');
+	const buttons = document.querySelectorAll('[data-show]');
+	let map, title;
+
+	function show(name) {
+		map?.remove();
+		const {ground, view, title: [words, options], names, map: more} = examples[name];
+		map = new Map('map', {scrollWheelZoom: false, ...more}).setView(...view);
+		ground().addTo(map);
+		if (more) { map.fitBounds([[0, 0], [720, 1280]]); }
+		title = new CalmSpot(words, options).on('place', ({ink, contrast, sheet}) => {
+			facts.textContent = `${ink === '#fff' ? 'White' : 'Black'} words, contrast ${contrast?.toFixed(1) ?? 'unknown'}, ${sheet ? `sheet ${Math.round(sheet * 100)}%` : 'no sheet'}`;
+		}).addTo(map);
+		for (const [name, near] of Object.entries(names)) { new CalmSpot(name, {near, reach: 110, margin: 4, className: 'name'}).addTo(map); }
+		for (const button of buttons) { button.setAttribute('aria-pressed', button.dataset.show === name); }
+		document.querySelector('#code').textContent = [
+			`new CalmSpot('${words.replace(/<small>.*/, '')}', {position: '${options.position}'}).addTo(map);`,
+			...Object.entries(names).slice(0, 2).map(([name, near]) => `new CalmSpot('${name}', {near: [${near.join(', ')}], reach: 110}).addTo(map);`)
+		].join('\n');
+	}
+
+	for (const button of buttons) { button.addEventListener('click', () => show(button.dataset.show)); }
+	document.querySelector('#popup').addEventListener('click', () => {
+		const words = title.getElement().getBoundingClientRect();
+		const view = map.getContainer().getBoundingClientRect();
+		const foot = map.containerPointToLatLng([words.x - view.x + words.width / 2, words.y - view.y + words.height]);
+		new L.Popup({autoPan: false}).setLatLng(foot).setContent('The words make way.').openOn(map);
+	});
+	document.querySelector('#version').textContent = `Leaflet ${L.version}`;
+	const other = document.querySelector('#other');
+	other.textContent = old ? 'see it with 2.0' : 'see it with 1.9';
+	other.href = old ? './' : './?leaflet=1.9';
+	show('seas');
+</script>
+</body>
+</html>

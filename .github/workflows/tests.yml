@@ -1,0 +1,70 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    tags: ['*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: node --test test/ground.test.js
+      - name: Types, with Leaflet 2.0
+        run: npm run test:types
+      - name: Types, with Leaflet 1.9
+        run: |
+          npm install --no-save leaflet@1.9.4 @types/leaflet@1
+          npm run test:types
+      - run: npm pack --dry-run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  browsers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node --test test/map.test.js
+        env:
+          BROWSERS: ${{ matrix.browser }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [checks, browsers]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/leaflet-calm-spot-global.js --title "$GITHUB_REF_NAME" --notes "$(awk -v v="## $GITHUB_REF_NAME" '$0 == v {found = 1; next} /^## / {found = 0} found' CHANGELOG.md)"
+        env:
+          GH_TOKEN: ${{ github.token }}

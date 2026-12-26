@@ -1,0 +1,288 @@
+import * as L from 'leaflet';
+import {Ground, isLight, lightOf} from './ground.js';
+import {MapPicture, unknownPicture, Unreadable} from './MapPicture.js';
+
+/** Milliseconds between two looks while the map moves, and of rest before the words may walk. */
+const PAUSE = 120;
+
+/** How much better a new place has to be before the words walk there. Keeps them from wandering about. */
+const PATIENCE = 0.1;
+
+/** In :where(), so that any rule of the page is stronger. */
+const LOOKS = `:where(.leaflet-calm-spot) {
+	box-sizing: border-box; padding: .4em .6em; border-radius: .3em;
+	-webkit-print-color-adjust: exact; print-color-adjust: exact;
+}`;
+
+/** Words on a map that look for a calm place, and for the colour that can be read there. */
+export class CalmSpot extends L.Layer {
+
+	/**
+	 * @param {string | HTMLElement} content
+	 * @param {object} [options]
+	 */
+	constructor(content, options) {
+		super();
+		L.Util.setOptions(this, options);
+		this._content = content;
+	}
+
+	onAdd(map) {
+		if (!this._box) { this._build(); }
+		this._pane = map.getPane(this.options.pane) ?? map.createPane(this.options.pane);
+		// Above the markers, below tooltips and popups.
+		this._pane.style.zIndex ||= 620;
+		this._pane.style.pointerEvents = 'none';
+		if (!this._pane.querySelector(':scope > style')) {
+			const style = document.createElement('style');
+			style.textContent = LOOKS;
+			this._pane.append(style);
+		}
+		this._pane.append(this._frame);
+		this._picture = new MapPicture(map.getContainer());
+		map.eachLayer(layer => layer.on('load', this._soon, this));
+		this.look();
+		return this;
+	}
+
+	onRemove(map) {
+		map.eachLayer(layer => layer.off('load', this._soon, this));
+		clearTimeout(this._timer);
+		this._frame.remove();
+		this._picture = null;
+		this._place = null;
+		return this;
+	}
+
+	getEvents() {
+		return {
+			move: this._moving,
+			moveend: this._soon,
+			zoomstart: this._zooming,
+			resize: this._soon,
+			popupopen: this._soon,
+			popupclose: this._soon,
+			layeradd: this._layerAdded,
+			layerremove: this._layerRemoved
+		};
+	}
+
+	getElement() {
+		return this._box;
+	}
+
+	/** New words. They look for their place at once. */
+	setContent(content) {
+		this._content = content;
+		if (this._box) { this._fill(); }
+		return this.look();
+	}
+
+	/** Looks at the map again. Needed only after a change that Leaflet does not tell about, such as new colours in a layer. */
+	look() {
+		clearTimeout(this._timer);
+		if (!this._map) { return this; }
+		this._keepUp();
+		const view = this._see();
+		if (!view) { return this; }
+		const {ground, wish} = view;
+		const best = ground.best(wish);
+		const here = this._place && ground.look(wish, ...this._square(view), this._place.ink);
+		return this._stand(view, here && here.score + PATIENCE >= best.score ? here : best);
+	}
+
+	_build() {
+		// The frame marks the corner of the view, the box walks inside it.
+		this._frame = document.createElement('div');
+		this._frame.style.cssText = 'position: absolute; left: 0; top: 0; height: 0';
+		this._box = document.createElement('div');
+		this._box.className = `leaflet-calm-spot ${this.options.className}`.trim();
+		this._box.style.cssText = 'position: absolute; left: 0; top: 0';
+		this._frame.append(this._box);
+		this._lights = this.options.inks.map(ink => lightOf(readColor(ink)));
+		this._fill();
+	}
+
+	_fill() {
+		if (this._content instanceof HTMLElement) {
+			this._box.replaceChildren(this._content);
+		} else {
+			this._box.innerHTML = this._content ?? '';
+		}
+		// The map can be dragged through the words, but links in them work.
+		for (const control of this._box.querySelectorAll('a, button, input, select, textarea, summary')) {
+			control.style.pointerEvents = 'auto';
+			L.DomEvent.disableClickPropagation(control);
+		}
+	}
+
+	_layerAdded({layer}) {
+		layer.on('load', this._soon, this);
+		if (layer !== this) { this._soon(); }
+	}
+
+	_layerRemoved({layer}) {
+		layer.off('load', this._soon, this);
+		this._soon();
+	}
+
+	_soon() {
+		clearTimeout(this._timer);
+		this._timer = setTimeout(() => this.look(), PAUSE);
+	}
+
+	/** While the map moves, names go with their place. A title keeps its place on the screen, and stays readable there. */
+	_moving() {
+		if (this.options.near) { return; }
+		this._keepUp();
+		// Never more than a tenth of the time. The sheet for a map that cannot be read suits any ground.
+		if (!this._place?.known || performance.now() - this._lastLook < Math.max(PAUSE, 10 * this._cost)) { return; }
+		const view = this._see();
+		if (view) { this._stand(view, view.ground.look(view.wish, ...this._square(view), this._place.ink)); }
+	}
+
+	/** The place of a name means nothing on another scale. */
+	_zooming() {
+		if (!this.options.near) { return; }
+		this._box.style.visibility = 'hidden';
+		this._place = null;
+	}
+
+	/** Puts the frame into the corner of the view, wherever the map has gone, and leaves the box where it is. */
+	_keepUp() {
+		const map = this._map;
+		if (this._place && this.options.near) {
+			const drift = map.layerPointToContainerPoint(L.DomUtil.getPosition(this._frame));
+			this._place.x += drift.x;
+			this._place.y += drift.y;
+			this._box.style.transition = 'none';
+			this._box.style.transform = `translate(${this._place.x}px, ${this._place.y}px)`;
+		}
+		L.DomUtil.setPosition(this._frame, map.containerPointToLayerPoint([0, 0]));
+	}
+
+	/** The ground as it is now, and what the words want from it. Null when there is nothing to see or to show. */
+	_see() {
+		this._lastLook = performance.now();
+		const {options: {position, near, margin, pull, reach}, _box: box, _map: map} = this;
+		const size = map.getSize();
+		this._frame.style.width = `${Math.max(0, size.x - 2 * margin)}px`;
+		if (near && !map.getBounds().contains(near)) { this._zooming(); }
+		if (!size.x || !size.y || !box.offsetWidth || (near && !map.getBounds().contains(near))) { return null; }
+
+		// Three squares to the height of a line.
+		const third = parseFloat(getComputedStyle(box).fontSize) / 3;
+		const photo = this._photograph();
+		const side = photo ? Math.max(2, Math.round(third * photo.scale)) : 2;
+		const step = photo ? side / photo.scale : third;
+		const ground = new Ground(photo?.picture ?? unknownPicture(Math.ceil(size.x / step), Math.ceil(size.y / step)), side);
+		const {x, y} = near ? map.latLngToContainerPoint(near) : {
+			x: position.includes('left') ? 0 : position.includes('right') ? size.x : size.x / 2,
+			y: position.includes('top') ? 0 : position.includes('bottom') ? size.y : size.y / 2
+		};
+		const square = [x / step, y / step];
+		return {ground, step, known: Boolean(photo), wish: {
+			cols: Math.ceil(box.offsetWidth / step),
+			rows: Math.ceil(box.offsetHeight / step),
+			edge: Math.ceil(margin / step),
+			inks: this._lights,
+			taken: this._taken(ground, step),
+			near: square,
+			pull,
+			reach: reach / step,
+			// The name of a sea keeps to the water.
+			like: near && photo ? ground.color(square) : null
+		}};
+	}
+
+	/** A picture of the map without anything that stands on it. Null when a part cannot be read. */
+	_photograph() {
+		const {mapPane, markerPane, shadowPane, tooltipPane, popupPane} = this._map.getPanes();
+		try {
+			return this._picture.take(mapPane, [this._pane, markerPane, shadowPane, tooltipPane, popupPane]);
+		} catch (error) {
+			if (!(error instanceof Unreadable)) { throw error; }
+			if (!this._warned) {
+				console.warn(`Leaflet.CalmSpot cannot read ${error.message}, so the words stand on a sheet. Tile layers need the option {crossOrigin: true}.`);
+			}
+			this._warned = true;
+			return null;
+		}
+	}
+
+	/** The squares of everything the words should not cover. */
+	_taken({cols, rows}, step) {
+		const taken = new Uint8Array(cols * rows);
+		const take = (x, y, width, height) => {
+			const left = Math.min(cols, Math.max(0, Math.floor(x / step)));
+			const right = Math.max(left, Math.min(cols, Math.ceil((x + width) / step)));
+			const bottom = Math.min(rows, Math.ceil((y + height) / step));
+			for (let row = Math.max(0, Math.floor(y / step)); row < bottom; row++) { taken.fill(1, row * cols + left, row * cols + right); }
+		};
+		const container = this._map.getContainer();
+		const view = container.getBoundingClientRect();
+		const zoom = view.width / container.offsetWidth;
+		for (const element of this.options.avoid ? container.querySelectorAll(this.options.avoid) : []) {
+			const box = element.getBoundingClientRect();
+			take((box.left - view.left) / zoom, (box.top - view.top) / zoom, box.width / zoom, box.height / zoom);
+		}
+		// Others of its kind count where they are going, not where they are on the way.
+		this._map.eachLayer((layer) => {
+			if (layer === this || !(layer instanceof CalmSpot) || !layer._place) { return; }
+			take(layer._place.x, layer._place.y, layer._box.offsetWidth, layer._box.offsetHeight);
+		});
+		return taken;
+	}
+
+	_square({step}) {
+		return [Math.round(this._place.x / step), Math.round(this._place.y / step)];
+	}
+
+	_stand({ground, step, known}, place) {
+		const {inks, sheet} = this.options;
+		const strength = sheet ? ground.sheet(place, this._lights) / 255 : 0;
+		const shade = isLight(this._lights[place.ink]) ? 0 : 255;
+		const walks = this._place && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+		this._place = {x: place.col * step, y: place.row * step, ink: place.ink, known};
+		Object.assign(this._box.style, {
+			visibility: '',
+			transition: walks ? 'transform .4s ease' : 'none',
+			transform: `translate(${this._place.x}px, ${this._place.y}px)`,
+			color: inks[place.ink],
+			backgroundColor: `rgba(${shade}, ${shade}, ${shade}, ${strength})`
+		});
+		this._cost = performance.now() - this._lastLook;
+		return this.fire('place', {
+			point: new L.Point(this._place.x, this._place.y),
+			ink: inks[place.ink],
+			sheet: strength,
+			contrast: known ? place.contrast : null,
+			busy: known ? place.busy : null
+		});
+	}
+}
+
+// 1.x keeps defaults on the prototype. Without a copy of its own the class would change those of every layer.
+if (L.version.startsWith('1.')) { CalmSpot.prototype.options = Object.create(L.Layer.prototype.options); }
+
+CalmSpot.mergeOptions({
+	inks: ['#111', '#fff'],
+	position: 'topleft',
+	near: null,
+	pull: 0.35,
+	reach: Infinity,
+	margin: 12,
+	sheet: true,
+	avoid: '.leaflet-marker-icon, .leaflet-control, .leaflet-popup, .leaflet-tooltip',
+	className: '',
+	pane: 'calmSpotPane'
+});
+
+function readColor(color) {
+	const canvas = document.createElement('canvas');
+	canvas.width = canvas.height = 1;
+	const brush = canvas.getContext('2d');
+	brush.fillStyle = color;
+	brush.fillRect(0, 0, 1, 1);
+	return brush.getImageData(0, 0, 1, 1).data;
+}
