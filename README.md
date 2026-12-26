@@ -101,7 +101,7 @@ square it knows how light it is, how far its pixels stray from that, and how muc
    [WCAG 2.2](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) asks for in normal text.
 2. Among good places, a calm one wins over one with more contrast, and a near one over a far one.
 3. Where the contrast is too low or the ground too restless, a sheet goes under the words. The plugin tries it out on the pixels and takes
-   the weakest that does the job.
+   the weakest that does the job. Against restlessness alone it never takes more than 75%, so that the map still shines through.
 4. The words walk for a clearly better place only, and only when the map has come to rest. People who asked their system for less motion see
    them jump.
 

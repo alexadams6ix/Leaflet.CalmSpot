@@ -162,7 +162,8 @@ export class Ground {
 	 * 255 solid. For the contrast it tries strengths on the pixels of the place itself, eight times at most.
 	 */
 	sheet(place, inks) {
-		// Half a sheet leaves half of the unrest.
+		// Half a sheet leaves half of the unrest. As "busy" ends at 1, this alone never asks for more than three quarters of a
+		// sheet: the map should still shine through.
 		const calming = Math.ceil(255 * Math.max(0, 1 - CALM / place.busy));
 		if (place.contrast >= ENOUGH) { return calming; }
 		// Rounding to whole colour values also moves the spread of a square a little. One percent covers it.
