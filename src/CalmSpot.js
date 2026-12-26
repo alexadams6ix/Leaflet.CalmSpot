@@ -193,16 +193,22 @@ export class CalmSpot extends L.Layer {
 		this._lastLook = performance.now();
 		const {options: {position, near, margin, pull, reach}, _box: box, _map: map} = this;
 		const size = map.getSize();
-		this._frame.style.width = `${Math.max(0, size.x - 2 * margin)}px`;
-		if (near && !map.getBounds().contains(near)) { this._zooming(); }
-		if (!size.x || !size.y || !box.offsetWidth || (near && !map.getBounds().contains(near))) { return null; }
+		if (near && !map.getBounds().contains(near)) {
+			this._zooming();
+			return null;
+		}
+		if (!size.x || !size.y || !box.offsetWidth) { return null; }
 
 		// Three squares to the height of a line.
 		const third = parseFloat(getComputedStyle(box).fontSize) / 3;
 		const photo = this._photograph();
 		const side = photo ? Math.max(2, Math.round(third * photo.scale)) : 2;
 		const step = photo ? side / photo.scale : third;
-		const ground = new Ground(photo?.picture ?? unknownPicture(Math.ceil(size.x / step), Math.ceil(size.y / step)), side);
+		const edge = Math.ceil(margin / step);
+		const squares = Math.floor(size.x / step);
+		// The words can be as wide as the squares between the edges, and no wider.
+		this._frame.style.width = `${Math.floor(Math.max(0, squares - 2 * edge) * step)}px`;
+		const ground = new Ground(photo?.picture ?? unknownPicture(Math.max(1, squares), Math.max(1, Math.floor(size.y / step))), side);
 		const {x, y} = near ? map.latLngToContainerPoint(near) : {
 			x: position.includes('left') ? 0 : position.includes('right') ? size.x : size.x / 2,
 			y: position.includes('top') ? 0 : position.includes('bottom') ? size.y : size.y / 2
@@ -211,7 +217,7 @@ export class CalmSpot extends L.Layer {
 		return {ground, step, known: Boolean(photo), wish: {
 			cols: Math.ceil(box.offsetWidth / step),
 			rows: Math.ceil(box.offsetHeight / step),
-			edge: Math.ceil(margin / step),
+			edge,
 			inks: this._lights,
 			taken: this._taken(ground, step),
 			near: square,
