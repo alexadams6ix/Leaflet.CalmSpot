@@ -94,8 +94,9 @@ words before the sheet, `busy` goes from 0 for open water to 1 for the middle of
 
 ## How it decides
 
-The plugin paints the visible map into a small picture, 480 pixels wide at most, and cuts it into squares a third of a line high. For each
-square it knows how light it is, how far its pixels stray from that, and how much the colour changes from pixel to pixel.
+The plugin paints the visible map into a small picture, 480 pixels on its longer side at most, and cuts it into squares whose side is a
+third of the font size. For each square it knows how light it is, how far its pixels stray from that, and how much the colour changes from
+pixel to pixel.
 
 1. A place is good when one of the inks reaches a contrast of 4.5 in the worst square under the words. That is what
    [WCAG 2.2](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) asks for in normal text.
