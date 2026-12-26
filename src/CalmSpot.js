@@ -40,6 +40,7 @@ export class CalmSpot extends L.Layer {
 		}
 		this._pane.append(this._frame);
 		this._picture = new MapPicture(map.getContainer());
+		this._cost = 0;
 		map.eachLayer(layer => layer.on('load', this._soon, this));
 		this.look();
 		return this;
@@ -51,13 +52,15 @@ export class CalmSpot extends L.Layer {
 		this._frame.remove();
 		this._picture = null;
 		this._place = null;
+		this._travels = false;
 		return this;
 	}
 
 	getEvents() {
 		return {
+			movestart: this._leaving,
 			move: this._moving,
-			moveend: this._soon,
+			moveend: this._arriving,
 			zoomstart: this._zooming,
 			resize: this._soon,
 			popupopen: this._soon,
@@ -126,7 +129,21 @@ export class CalmSpot extends L.Layer {
 		this._soon();
 	}
 
+	_leaving() {
+		this._travels = true;
+	}
+
+	_arriving() {
+		this._travels = false;
+		this._soon();
+	}
+
+	/** Something has changed. When the map has come to rest, the words may walk. */
 	_soon() {
+		if (this._travels) {
+			this._moving();
+			return;
+		}
 		clearTimeout(this._timer);
 		this._timer = setTimeout(() => this.look(), PAUSE);
 	}
@@ -135,9 +152,19 @@ export class CalmSpot extends L.Layer {
 	_moving() {
 		if (this.options.near) { return; }
 		this._keepUp();
-		// Never more than a tenth of the time. The sheet for a map that cannot be read suits any ground.
-		if (!this._place?.known || performance.now() - this._lastLook < Math.max(PAUSE, 10 * this._cost)) { return; }
-		const view = this._see();
+		clearTimeout(this._timer);
+		// Never more than a tenth of the time.
+		const wait = Math.max(PAUSE, 10 * this._cost) - (performance.now() - this._lastLook);
+		if (wait > 0) {
+			this._timer = setTimeout(() => this._stay(), wait);
+		} else {
+			this._stay();
+		}
+	}
+
+	_stay() {
+		// The sheet for a map that cannot be read suits any ground.
+		const view = this._place?.known && this._see();
 		if (view) { this._stand(view, view.ground.look(view.wish, ...this._square(view), this._place.ink)); }
 	}
 

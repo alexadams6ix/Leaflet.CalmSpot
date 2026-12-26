@@ -101,7 +101,7 @@
 		const {ground, view, title: [words, options], names, map: more} = examples[name];
 		map = new Map('map', {scrollWheelZoom: false, ...more}).setView(...view);
 		ground().addTo(map);
-		if (more) { map.fitBounds([[0, 0], [720, 1280]]); }
+		if (more) { map.setView([360, 640], map.getBoundsZoom([[0, 0], [720, 1280]], true), {animate: false}); }
 		title = new CalmSpot(words, options).on('place', ({ink, contrast, sheet}) => {
 			facts.textContent = `${ink === '#fff' ? 'White' : 'Black'} words, contrast ${contrast?.toFixed(1) ?? 'unknown'}, ${sheet ? `sheet ${Math.round(sheet * 100)}%` : 'no sheet'}`;
 		}).addTo(map);

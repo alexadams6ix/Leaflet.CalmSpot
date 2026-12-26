@@ -138,9 +138,8 @@ for (const name of (process.env.BROWSERS ?? 'chromium').split(',')) {
 				await page.mouse.down();
 				for (let step = 1; step <= 6; step++) {
 					await page.mouse.move(700 - 45 * step, 450 - 20 * step, {steps: 4});
-					await page.waitForTimeout(200);
-					// One more step, so that the plugin has seen the map as it is now.
-					await page.mouse.move(700 - 45 * step - 1, 450 - 20 * step);
+					// Time for the new tiles, and for one look on a slow machine.
+					await page.waitForTimeout(700);
 					const contrast = await contrastOnScreen(page);
 					assert.ok(contrast >= 4.4, `${contrast} after ${step} steps`);
 					const now = await boxOf(page);
@@ -234,7 +233,7 @@ for (const name of (process.env.BROWSERS ?? 'chromium').split(',')) {
 				await start(page, 'chess');
 				const everywhere = [[-80, -170], [80, 170]];
 				await page.evaluate((everywhere) => {
-					window.title = window.words('What lies on the map');
+					window.title = window.words('On top');
 					window.cover = new window.L.Rectangle(everywhere, {stroke: false, fillColor: '#fff', fillOpacity: 1}).addTo(window.map);
 				}, everywhere);
 				await rest(page);
